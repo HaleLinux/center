@@ -4,9 +4,9 @@ pretend
 hale-center & center=$!
 sleep 4
 shot window-1-status
-page 3; shot window-2-memo
+page 4; shot window-2-memo
 cost "at rest" $center 2
-page 4; input tap 15 tap 108 tap 108 wait 300   # Tab, down, down
+page 5; input tap 15 tap 108 tap 108 wait 300   # Tab, down, down
 shot window-3-history
 cost "with a moving ring" $center 2500         # 60 pictures a second, each a few; more on a busy computer
 kwin 'w.minimized = true;'
