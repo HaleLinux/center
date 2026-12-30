@@ -8,7 +8,7 @@ Everything about hardware and apps is in Plasma's own settings and in Discover.
 
 It changes nothing by itself. Requests go to `haled` over the system bus, which asks the person on the
 approval screen where the rules say so; what the assistant does comes from `hale-session` on the session
-bus. Both are described in `CONTRACTS.md` of [core](https://github.com/Hale-Linux/core). When one of
+bus. Both are described in `CONTRACTS.md` of [core](https://github.com/HaleLinux/core). When one of
 them is missing, the page says so and the rest keeps working.
 
 The page Memo also shows who answers. When Memo knows other assistants, the person chooses between them there; one that is not
@@ -16,13 +16,13 @@ ready is first taken to the place where it is signed in or installed. Memo stays
 levels of the page are the same for each.
 
 The page Görünüm / Look shows the design in use and the ready ones, chooses night or day, takes changes back, and leads
-back to the default. All of that is done by `hale-design` of [design](https://github.com/Hale-Linux/design), run as the
+back to the default. All of that is done by `hale-design` of [design](https://github.com/HaleLinux/design), run as the
 person. The way back to the default asks twice: first the page says what will be gone, then a button at another place has
 to be held. Afterwards it can be taken back at once. No key leads there.
 
 ## Building
 
-Rust 1.90 or newer. The window is drawn with [ui](https://github.com/Hale-Linux/ui).
+Rust 1.90 or newer. The window is drawn with [ui](https://github.com/HaleLinux/ui).
 
     make            # build/hale-center
     make check      # format, lints, tests

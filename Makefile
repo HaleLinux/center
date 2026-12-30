@@ -1,13 +1,13 @@
-# Contract: section 2 of CONTRACTS.md in Hale-Linux/core.
+# Contract: section 2 of CONTRACTS.md in HaleLinux/core.
 PREFIX ?= /usr
 DESTDIR ?=
 CARGO ?= cargo
 PROGRAM := build/hale-center
 # What the program says with --version: the number in Cargo.toml never changes.
 export HALE_VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 0.1)
-# For the tests with the real services: a checkout of Hale-Linux/core.
+# For the tests with the real services: a checkout of HaleLinux/core.
 CORE ?= ../core
-# For the test in KWin: a checkout of Hale-Linux/ui, and the scale of the screen.
+# For the test in KWin: a checkout of HaleLinux/ui, and the scale of the screen.
 UI ?= ../ui
 SCALE ?= 1
 # Days and times in the tests are those of this zone.
