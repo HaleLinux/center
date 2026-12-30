@@ -33,7 +33,7 @@ fn tab_to(play: &mut Play, id: &str) -> usize {
 fn the_list_comes_first_and_the_arrows_go_through_it() {
     let mut play = open(Page::Status);
     assert_eq!(tab_to(&mut play, "page status"), 1);
-    for page in [Page::Updates, Page::Look, Page::Memo, Page::History, Page::Help] {
+    for page in [Page::Look, Page::Updates, Page::Memo, Page::History, Page::Help] {
         play.stage.press(Code::Down);
         play.stage.press(Code::Enter);
         play.stage.advance(300.0);

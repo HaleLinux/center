@@ -1,12 +1,15 @@
 //! Güncellemeler: the versions of the system on this computer, and how to get from one to another.
 
 use crate::{
-    app::{Center, Job, Msg, Step, parts},
+    app::{
+        Center, Job, Msg, Step,
+        parts::{self, Mark},
+    },
     model::{Actor, Event, Image, Images, Known, State, Trouble, Undo, Updates},
     time,
     work::{Deed, Source},
 };
-use hale_ui::{Words, prelude::*};
+use hale_ui::{Hue, Words, prelude::*};
 
 /// Where the computer is on its way to another version.
 #[derive(Clone, Debug, PartialEq)]
@@ -272,8 +275,35 @@ pub fn draw(app: &Center, env: &Env) -> Node<Msg> {
     }
     let detail = if let Situation::Busy(e) = &now { how_far(e) } else { None };
     let images = app.images.get().map(|i| versions(app, i));
-    let opening = parts::opening(env, title, more).opacity(if early { 0.0 } else { 1.0 });
-    parts::page([Some(opening), detail, parts::news(app), images])
+    // In a card the bar belongs to the answer.
+    let (within, below) = if env.style.has_surfaces() { (detail, None) } else { (None, detail) };
+    let opening = parts::answer(app, env, now.mark(), title, more, within).opacity(if early { 0.0 } else { 1.0 });
+    let images = images.map(|i| {
+        if env.style.has_surfaces() {
+            parts::section(t("Bu bilgisayardaki sürümler", "Versions on this computer"), i)
+        } else {
+            i
+        }
+    });
+    parts::page([Some(opening), below, parts::news(app), images])
+}
+
+impl Situation {
+    /// How good that is.
+    pub fn mark(&self) -> Mark {
+        match self {
+            Situation::Fine => Mark::Good,
+            Situation::Asking => Mark::Busy(RingState::Idle),
+            Situation::Waiting(_) => Mark::Busy(RingState::Waiting),
+            Situation::Looking | Situation::Busy(_) | Situation::Returning | Situation::Staying => {
+                Mark::Busy(RingState::Working)
+            }
+            Situation::Unknown(_) | Situation::Failed(_) => Mark::Care,
+            Situation::Ready(_) | Situation::FromMenu(_) | Situation::GoesBack(_) | Situation::Available(_) => {
+                Mark::About(Icon::Download, Hue::Blue)
+            }
+        }
+    }
 }
 
 /// How far the download is, as well as haled can tell.
@@ -346,7 +376,9 @@ fn versions(app: &Center, i: &Images) -> Node<Msg> {
         let own = line(t("Önceki", "Previous"), previous, back);
         rows.push(column([Some(own), hint].into_iter().flatten()).gap(8.0).width(FILL));
     }
-    column(rows).gap(18.0).width(FILL).max_width(parts::READABLE)
+    let rows = parts::facts_apart(rows, 18.0);
+    hale_ui::part(move |look| if look.env.style.has_surfaces() { rows } else { rows.max_width(parts::READABLE) })
+        .width(FILL)
 }
 
 /// The event that put the next version in place, if it can be taken back. What was refused, did not work or

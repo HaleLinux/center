@@ -1,8 +1,9 @@
 //! What the person asked for, from the key press to the end.
 
-use super::{Center, Msg, Page, Topic};
+use super::{Center, Msg, Page, Topic, parts::with};
 use crate::{
-    model::{Answer, Event, Known, Mode, State, Status, Trouble},
+    design::Restyle,
+    model::{Answer, Design, Event, Known, Mode, State, Status, Trouble},
     pages::look::Sure,
     work::{Ask, Deed},
 };
@@ -61,7 +62,10 @@ impl Deed {
     /// Whether it goes on for a while, so that the page tells about it.
     fn lasts(&self) -> bool {
         use Deed::{GoBack, Look, Mode, Protect, Restyle, Retry, Stay, Undo, Upgrade};
-        matches!(self, Restyle(_) | Look | Upgrade | GoBack | Stay | Protect | Undo(..) | Retry(..) | Mode(_))
+        if let Restyle(change) = self {
+            return change.changes_the_look();
+        }
+        matches!(self, Look | Upgrade | GoBack | Stay | Protect | Undo(..) | Retry(..) | Mode(_))
     }
 
     /// Whether it changes the system itself, which nobody may while the assistant is locked.
@@ -106,8 +110,23 @@ impl Deed {
             Deed::OpenAssistant | Deed::Prepare(_) => t("Memo açılamadı.", "Memo did not open."),
             Deed::Choose(_) => t("Yanıtlayan değişmedi.", "The assistant that answers has not changed."),
             Deed::Restart => t("Bilgisayar yeniden başlatılamadı.", "The computer did not restart."),
+            Deed::Restyle(Restyle::Save(_)) => t("Tasarım kaydedilmedi.", "The design was not saved."),
+            Deed::Restyle(Restyle::Forget(_)) => t("Tasarım silinmedi.", "The design was not deleted."),
+            Deed::Restyle(Restyle::Rename(..)) => t("Tasarımın adı değişmedi.", "The design kept its name."),
             Deed::Restyle(_) => t("Görünüm değişmedi.", "The look has not changed."),
+            Deed::Open(_) => t("Program açılamadı.", "The program did not open."),
             Deed::ShowFile(_) => t("Klasör açılamadı.", "The folder did not open."),
+        }
+    }
+
+    /// What to say about something small when the answer has no words of its own.
+    fn done(&self) -> Words {
+        let named = |tr: &str, en: &str, name: &String| with(tr, en, &same(name.clone()));
+        match self {
+            Deed::Restyle(Restyle::Save(name)) => named("“{}” kaydedildi.", "“{}” is saved.", name),
+            Deed::Restyle(Restyle::Forget(name)) => named("“{}” silindi.", "“{}” is deleted.", name),
+            Deed::Restyle(Restyle::Rename(_, new)) => named("Yeni adı “{}”.", "It is now called “{}”.", new),
+            _ => Words::default(),
         }
     }
 
@@ -135,7 +154,7 @@ impl Center {
         }
         self.news = None;
         if matches!(deed, Deed::Restyle(_)) {
-            (self.look.sure, self.look.done) = (Sure::No, None);
+            (self.look.sure, self.look.done, self.look.asking) = (Sure::No, None, None);
         }
         self.numbers += 1;
         let number = self.numbers;
@@ -189,11 +208,23 @@ impl Center {
                 return self.failed(i, why, cx);
             }
         };
-        if matches!(self.jobs[i].deed, Deed::Restyle(_)) {
+        if let Deed::Restyle(change) = self.jobs[i].deed.clone() {
             // haled has no part in it and is left asleep.
-            self.jobs.remove(i);
-            self.look.done = Some((answer.text, answer.snapshot_id));
-            return self.want(Topic::Design, cx);
+            let deed = self.jobs.remove(i).deed;
+            let unsaved = self.look.design.get().is_some_and(Design::is_unsaved);
+            match change {
+                Restyle::Try(_) => self.look.kept |= unsaved,
+                Restyle::Seen => {}
+                _ => self.look.kept = false,
+            }
+            self.want(Topic::Design, cx);
+            // The bar about a trial says the same.
+            let words = if answer.text.is_empty() { deed.done() } else { answer.text };
+            if !matches!(change, Restyle::Try(_) | Restyle::Seen) && !words.is_empty() {
+                let id = if change.is_a_step() { answer.snapshot_id } else { String::new() };
+                self.look.done = Some((words, id));
+            }
+            return;
         }
         match answer.status {
             Status::Ok => self.succeeded(i, cx),

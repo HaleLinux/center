@@ -3,9 +3,12 @@
 
 #![allow(dead_code)] // every test file uses another part of it
 
+mod designs;
+
+pub use designs::*;
 use hale_center::{
     app::{Center, Msg, Page},
-    facts::{Facts, SecureBoot, Space},
+    facts::{Backup, Facts, SecureBoot, Space},
     model::{Answer, Assistant, Design, Event, Images, Mode, Pending, Rules, Status, Trouble, events, pending, read},
     report::{Kind, Part, Report},
     work::{Ask, Backend, Deed, Source, Tell, Told},
@@ -237,16 +240,6 @@ pub fn report() -> Report {
     }
 }
 
-/// What `hale-design` prints on a computer with its ready designs.
-pub const SHOW: &str = include_str!("show.json");
-pub const LOOKS: &str = include_str!("list.json");
-pub const CHANGES: &str = include_str!("history.json");
-
-/// A look that the person has made their own.
-pub fn design() -> Design {
-    Design::read(SHOW, LOOKS, CHANGES).unwrap()
-}
-
 impl World {
     /// Everything is there and fine.
     pub fn ordinary() -> Self {
@@ -258,6 +251,8 @@ impl World {
                 disk: Some(Space { free: 412 * gb, total: 512 * gb }),
                 memory: Some(Space { free: 5_100_000_000, total: 8_200_000_000 }),
                 secure_boot: SecureBoot::On,
+                backup: Some(Backup::At(NOW - 3 * DAY)),
+                can_clean: true,
                 renewed: vec![("center".into(), "0.2".into()), ("memo".into(), "5.3.1".into())],
             },
             firewall: Ok(true),
@@ -287,10 +282,15 @@ impl World {
     pub fn empty() -> Self {
         let images = r#"{"running":{"version":"","time":"","digest":"sha256:1f2e3d4c5b6a79"}}"#;
         World {
-            facts: Facts { secure_boot: SecureBoot::Absent, renewed: Vec::new(), ..World::ordinary().facts },
+            facts: Facts {
+                secure_boot: SecureBoot::Absent,
+                renewed: Vec::new(),
+                backup: Some(Backup::Never),
+                ..World::ordinary().facts
+            },
             rules: Err(Trouble::Unknown),
             images: Ok(read(images).unwrap()),
-            design: Ok(Design::read("{}", LOOKS, "{}").unwrap()),
+            design: Ok(newcomer()),
             events: Ok(Vec::new()),
             flow: Ok(Vec::new()),
             assistant: Ok(Assistant { state: "off".into(), ..Assistant::default() }),
@@ -379,7 +379,7 @@ impl World {
             Ask::Flow(_) => Told::Flow(Source::Session, self.flow.clone()),
             Ask::Pending => Told::Pending(self.pending.clone()),
             Ask::Assistant => Told::Assistant(self.assistant.clone()),
-            Ask::Design => Told::Design(self.design.clone()),
+            Ask::Design => Told::Design(Box::new(self.design.clone())),
             Ask::Report(lang) => Told::Report(Arc::new(Report { lang: *lang, ..self.report.clone() })),
             // The test decides what comes of it.
             Ask::Do(..) | Ask::Save(_) => return None,

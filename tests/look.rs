@@ -1,21 +1,21 @@
-//! Görünüm: other looks to choose, and the way back to the default, which nobody takes by accident.
+//! Temalar: other looks to choose, and the way back to the default, which nobody takes by accident.
 
 mod world;
 
 use hale_center::{
     app::{Msg, Page},
     design::{self, Restyle},
-    model::{Answer, Design, Hours, Status, Trouble},
-    pages::look::{HOLD, Sure},
+    model::{Answer, Design, Hours, Status, Trouble, Whose},
+    pages::look::{Asking, HOLD, Sure},
     work::{Ask, Deed, Told},
 };
-use hale_ui::{Code, Lang, Mood};
+use hale_ui::{Code, Lang, Mods, Mood, Style};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
 use world::{Play, World, answer};
 
 fn page() -> Play {
     // High enough for the whole page: what can be pressed has to be in the window.
-    let mut play = Play::new(World::ordinary(), Page::Look, (1000, 2200), 1.0, Lang::Tr, Mood::Night);
+    let mut play = Play::new(World::ordinary(), Page::Look, (1000, 3000), 1.0, Lang::Tr, Mood::Night);
     play.asked();
     play
 }
@@ -31,34 +31,183 @@ fn restyled(play: &mut Play) -> Vec<Restyle> {
 }
 
 #[test]
-fn a_ready_look_is_taken_with_one_press_and_taken_back_at_once() {
+fn an_older_system_takes_a_look_with_one_press_and_takes_it_back_at_once() {
     let mut play = page();
-    for text in ["Lavanta", "Kağıt", "Fosfor", "Şimdiki", "Son değişiklikler"] {
+    play.world.borrow_mut().design = Ok(world::older());
+    play.tell(Told::NewLook);
+    play.asked();
+    for text in ["Hazır görünümler", "Lavanta", "Senin seçtiklerin:"] {
         play.shows(text);
+    }
+    // It cannot do any of this.
+    for text in ["Bu tasarımı kaydet", "Hale’nin temaları", "Renk seç", "Adını değiştir"] {
+        play.hides(text);
     }
     let (number, deed) = play.press("design kagit");
     assert_eq!(deed, Deed::Restyle(Restyle::Load("kagit".into())));
     play.shows("Görünüm değişiyor");
-    // Nothing else is started meanwhile.
-    play.stage.click("design cam");
-    play.stage.click("hours day");
-    assert_eq!(restyled(&mut play), []);
     play.tell(Told::Did(number, Ok(answer(Status::Ok, "20261224-1", ("“Kağıt” görünümü seçildi.", "x")))));
     play.shows("“Kağıt” görünümü seçildi.");
+    let (_, deed) = play.press("take back");
+    assert_eq!(deed, Deed::Restyle(Restyle::Undo("20261224-1".into())));
+}
+
+#[test]
+fn a_tap_tries_a_design_and_the_bar_decides() {
+    let mut play = page();
+    for text in [
+        "Senin tasarımların",
+        "Hale’nin temaları",
+        "Tan",
+        "Ada",
+        "Pano",
+        "Ufuk",
+        "Renk seç",
+        "Kağıt",
+        "Son değişiklikler",
+    ] {
+        play.shows(text);
+    }
+    let (number, deed) = play.press("design kagit");
+    assert_eq!(deed, Deed::Restyle(Restyle::Try("kagit".into())));
+    play.shows("Görünüm değişiyor");
+    // Nothing else is started meanwhile.
+    play.stage.click("design cam");
+    play.stage.click("hours 1");
+    assert_eq!(restyled(&mut play), []);
+    play.world.borrow_mut().design = Ok(world::trying());
+    play.tell(Told::Did(number, Ok(answer(Status::Ok, "20261224-1", ("“Tan” deneniyor.", "x")))));
+    play.shows("Tan’ı deniyorsun");
+    play.shows("Kendi tasarımın “Kendi tasarımım” adıyla saklandı.");
+    play.hides("“Tan” deneniyor.");
     // The page looks again, and haled is left asleep.
     let asked = play.asked();
     assert!(asked.contains(&Ask::Design) && !asked.contains(&Ask::Pending), "{asked:?}");
-    let (_, deed) = play.press("take back");
-    assert_eq!(deed, Deed::Restyle(Restyle::Undo("20261224-1".into())));
+    play.keep("look/trying");
+    let (number, deed) = play.press("back");
+    assert_eq!(deed, Deed::Restyle(Restyle::Back));
+    play.tell(Told::Did(number, Err(Trouble::Silent)));
+    // Whoever taps what they had before goes back as well.
+    let (number, deed) = play.press("design Kendi tasarımım");
+    assert_eq!(deed, Deed::Restyle(Restyle::Back));
+    play.tell(Told::Did(number, Err(Trouble::Silent)));
+    play.stage.press(Code::Enter);
+    let (number, deed) = play.deeds().remove(0);
+    assert_eq!(deed, Deed::Restyle(Restyle::Keep));
+    play.world.borrow_mut().design.as_mut().unwrap().trying = None;
+    play.tell(Told::Did(number, Ok(answer(Status::Ok, "", ("“Tan” kaldı.", "x")))));
+    play.shows("“Tan” kaldı.");
+    play.hides("deniyorsun");
+    assert!(!play.stage.click("take back"));
+}
+
+#[test]
+fn what_is_tried_is_said_on_every_page_and_when_the_window_opens_later() {
+    for page in Page::ALL {
+        let mut world = World::ordinary();
+        world.design = Ok(world::trying());
+        let mut play = Play::usual(world, page);
+        play.shows("Tan’ı deniyorsun");
+        play.shows("Geri dönersen “Kendi tasarımım” gelir.");
+        if page != Page::Look {
+            // The main button of the page is still the one for Enter.
+            play.stage.press(Code::Enter);
+            assert!(play.deeds().iter().all(|(_, d)| !matches!(d, Deed::Restyle(_))), "{page:?}");
+        }
+        // It ends somewhere else.
+        play.asked();
+        play.world.borrow_mut().design.as_mut().unwrap().trying = None;
+        play.tell(Told::NewLook);
+        play.hides("deniyorsun");
+    }
+}
+
+/// Writes a name into the field that has the focus.
+fn write(play: &mut Play, name: &str) {
+    play.stage.press_with(Code::Char('a'), Mods { ctrl: true, ..Mods::default() });
+    play.stage.press(Code::Backspace);
+    for c in name.chars() {
+        play.stage.press(Code::Char(c));
+    }
+    play.stage.advance(300.0);
+}
+
+#[test]
+fn the_present_design_is_saved_under_a_name() {
+    let mut play = page();
+    play.shows("Senin seçtiklerin:");
+    click(&mut play, "save");
+    // The name that Memo gave it is the proposal, and Enter is enough.
+    assert_eq!(play.stage.app().look.asking, Some(Asking::Save("Akşam".into())));
+    play.keep("look/save");
+    assert!(!play.stage.click("design tan"), "the page below the question is out of reach");
+    write(&mut play, "Deniz Kıyısı");
+    play.shows("Bu adda bir tasarım zaten var.");
+    play.stage.press(Code::Enter);
+    write(&mut play, "a/b");
+    play.shows("Adda yalnızca");
+    play.stage.press(Code::Enter);
+    write(&mut play, "");
+    play.stage.press(Code::Enter);
+    assert_eq!(restyled(&mut play), []);
+    write(&mut play, "Yaz akşamı ");
+    play.stage.press(Code::Enter);
+    play.stage.advance(300.0);
+    let (number, deed) = play.deeds().remove(0);
+    assert_eq!(deed, Deed::Restyle(Restyle::Save("Yaz akşamı".into())));
+    play.tell(Told::Did(number, Ok(answer(Status::Ok, "", ("Görünüm “Yaz akşamı” adıyla saklandı.", "x")))));
+    play.shows("Görünüm “Yaz akşamı” adıyla saklandı.");
+    assert_eq!(play.stage.app().look.asking, None);
+}
+
+#[test]
+fn a_saved_design_gets_another_name_or_goes_after_one_question() {
+    let mut play = page();
+    click(&mut play, "rename Deniz kıyısı");
+    play.stage.press(Code::Enter);
+    assert_eq!(restyled(&mut play), [], "it has this name already");
+    write(&mut play, "Deniz Kıyısı");
+    play.hides("Bu adda bir tasarım zaten var.");
+    write(&mut play, "Tan");
+    play.shows("Bu adda bir tasarım zaten var.");
+    write(&mut play, "Liman");
+    let (_, deed) = play.press("agree");
+    assert_eq!(deed, Deed::Restyle(Restyle::Rename("Deniz kıyısı".into(), "Liman".into())));
+
+    let mut play = page();
+    click(&mut play, "forget Deniz kıyısı");
+    play.shows("“Deniz kıyısı” silinsin mi?");
+    play.keep("look/forget");
+    play.stage.press(Code::Escape);
+    play.stage.advance(300.0);
+    play.hides("silinsin mi?");
+    assert_eq!(play.stage.ended(), None);
+    assert_eq!(restyled(&mut play), []);
+    click(&mut play, "forget Deniz kıyısı");
+    let (_, deed) = play.press("agree");
+    assert_eq!(deed, Deed::Restyle(Restyle::Forget("Deniz kıyısı".into())));
+    // What Hale brings stays.
+    assert!(!play.stage.click("forget tan") && !play.stage.click("rename cam"));
+}
+
+#[test]
+fn the_new_desktops_are_told_of_once() {
+    let mut play = Play::new(World::empty(), Page::Look, (1000, 3000), 1.0, Lang::Tr, Mood::Night);
+    play.shows("Yeni masaüstleri geldi: Tan, Ada, Pano.");
+    let (number, deed) = play.press("seen");
+    assert_eq!(deed, Deed::Restyle(Restyle::Seen));
+    play.world.borrow_mut().design.as_mut().unwrap().news.clear();
+    play.tell(Told::Did(number, Ok(answer(Status::Ok, "", ("", "")))));
+    play.hides("Yeni masaüstleri geldi");
 }
 
 #[test]
 fn night_and_day_are_a_choice() {
     let mut play = page();
     assert_eq!(play.world.borrow().design.as_ref().unwrap().hours, Some(Hours::Night));
-    play.stage.click("hours night");
+    play.stage.click("hours 0");
     assert_eq!(restyled(&mut play), [], "it is night already");
-    let (_, deed) = play.press("hours auto");
+    let (_, deed) = play.press("hours 2");
     assert_eq!(deed, Deed::Restyle(Restyle::Hours(Hours::Auto)));
 }
 
@@ -147,8 +296,9 @@ fn every_way_out_starts_from_the_beginning() {
 
 #[test]
 fn who_changed_nothing_has_nothing_to_go_back_to() {
-    let play = Play::new(World::empty(), Page::Look, (1000, 2200), 1.0, Lang::Tr, Mood::Day);
-    play.shows("Hale’nin kendi görünümü");
+    let play = Play::new(World::empty(), Page::Look, (1000, 3000), 1.0, Lang::Tr, Mood::Day);
+    play.shows("Kullanılıyor");
+    play.hides("Bu tasarımı kaydet");
     play.shows("Her şey zaten Hale’nin geldiği gibi.");
     play.hides("Varsayılana dön…");
     play.hides("Son değişiklikler");
@@ -187,6 +337,8 @@ undo) [ "$2" = r-1 ] || {{ echo '{{"ok":false,"errors":[{{"field":"id","text":"n
       sed -i '$d' "$state"; say u-1 undone ;;
 apply) cat >> "$state"; echo >> "$state"; say a-1 applied ;;
 load) echo "$2" >> "$state"; say l-1 loaded ;;
+*) [ "$1" = news ] && [ $# = 1 ] && exit 1
+   line=; for word; do line="$line${{line:+ }}[$word]"; done; echo "$line" >> "$state"; say x-1 done ;;
 esac
 "#,
         state.display()
@@ -214,15 +366,34 @@ fn the_program_gets_what_it_understands() {
     let (program, state) = fake("words");
     design::restyle(&program, &Restyle::Hours(Hours::Auto)).unwrap();
     design::restyle(&program, &Restyle::Load("gün batımı".into())).unwrap();
-    assert_eq!(fs::read_to_string(state).unwrap(), "mine\n{\"look\":\"auto\"}\ngün batımı\n");
+    for change in [
+        Restyle::Try("tan".into()),
+        Restyle::Keep,
+        Restyle::Back,
+        Restyle::Save("Bir (2)".into()),
+        Restyle::Rename("Bir (2)".into(), "İki".into()),
+        Restyle::Forget("İki".into()),
+        Restyle::Seen,
+    ] {
+        design::restyle(&program, &change).unwrap();
+    }
+    assert_eq!(
+        fs::read_to_string(state).unwrap(),
+        "mine\n{\"look\":\"auto\"}\ngün batımı\n[try] [tan]\n[keep]\n[back]\n[save] [Bir (2)]\n[rename] [Bir (2)] [İki]\n[forget] [İki]\n[news] [seen]\n"
+    );
     assert_eq!(design::look(&program.with_file_name("nothing")), Err(Trouble::Missing));
 }
 
 #[test]
 fn the_real_answers_are_understood() {
-    let d = Design::read(world::SHOW, world::LOOKS, world::CHANGES).unwrap();
-    assert_eq!(d.ready.len(), 8);
-    assert!(d.ready.iter().all(|r| !r.title.is_empty() && !r.about.is_empty()));
+    let d = Design::read(world::SHOW, world::LOOKS, world::CHANGES, world::NEWS).unwrap();
+    let count = |kind: Whose| d.ready.iter().filter(|r| r.kind == kind).count();
+    assert_eq!([count(Whose::Own), count(Whose::Theme), count(Whose::Colors)], [1, 4, 8]);
+    assert!(d.ready.iter().all(|r| !r.title.is_empty() && (r.kind == Whose::Own || !r.about.is_empty())));
+    let styles: Vec<Style> =
+        d.ready.iter().filter(|r| r.kind == Whose::Theme).map(|r| r.desk.design().style()).collect();
+    assert_eq!(styles, [Style::Tan, Style::Ada, Style::Pano, Style::Line]);
+    assert_eq!((d.style, d.news.len()), (Some(Style::Line), 3));
     assert_eq!(d.ready.iter().filter(|r| r.present).count(), 0, "the person went on from one of them");
     assert!(d.changes.iter().all(|c| c.time > 0 && !c.text.is_empty()));
     assert!(d.own.len() >= 4);
@@ -231,12 +402,12 @@ fn the_real_answers_are_understood() {
 #[test]
 fn a_look_changed_elsewhere_is_shown_at_once() {
     let mut play = page();
-    let (number, _) = play.press("design kagit");
+    let (number, _) = play.press("hours 1");
     let id = play.world.borrow().design.as_ref().unwrap().changes[0].id.clone();
-    play.tell(Told::Did(number, Ok(answer(Status::Ok, &id, ("“Kağıt” görünümü seçildi.", "x")))));
+    play.tell(Told::Did(number, Ok(answer(Status::Ok, &id, ("Gündüz görünümüne geçildi.", "x")))));
+    play.shows("Gündüz görünümüne geçildi.");
     play.stage.advance(1000.0);
     play.asked();
-    play.shows("“Kağıt” görünümü seçildi.");
     // The assistant goes back to the default.
     {
         let mut world = play.world.borrow_mut();
@@ -249,7 +420,6 @@ fn a_look_changed_elsewhere_is_shown_at_once() {
     play.tell(Told::NewLook);
     play.stage.advance(1000.0);
     assert!(play.asked().contains(&Ask::Design));
-    play.shows("Hale’nin kendi görünümü");
     play.shows("Hale'nin varsayılan görünümüne dönüldü.");
     assert_eq!(play.stage.app().look.done, None, "it is no longer the last thing that was done");
     let (_, deed) = play.press("undo 20261224-9");
@@ -274,14 +444,14 @@ fn the_page_works_in_every_design() {
         ("kagit", include_str!("looks/kagit.json"), Mood::Day),
         ("fosfor", include_str!("looks/fosfor.json"), Mood::Night),
     ] {
-        let mut play = Play::new(World::ordinary(), Page::Look, (1000, 1400), 1.0, Lang::Tr, mood);
+        let mut play = Play::new(World::ordinary(), Page::Look, (1000, 2600), 1.0, Lang::Tr, mood);
         play.asked();
         play.keep(&format!("look/in-hale-{name}"));
         play.stage.follow(look, (760, 520));
         play.stage.advance(1000.0);
         play.keep(&format!("look/in-{name}"));
-        play.shows("Hazır görünümler");
+        play.shows("Renk seç");
         let (_, deed) = play.press("design cam");
-        assert_eq!(deed, Deed::Restyle(Restyle::Load("cam".into())), "{name}");
+        assert_eq!(deed, Deed::Restyle(Restyle::Try("cam".into())), "{name}");
     }
 }

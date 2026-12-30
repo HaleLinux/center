@@ -6,7 +6,7 @@ use crate::{
     pages::{helpers, status},
     work::Deed,
 };
-use hale_ui::{Color, REACH, Words, prelude::*, pressable};
+use hale_ui::{Hue, REACH, Words, prelude::*, pressable};
 
 impl Mode {
     /// What the person calls it.
@@ -79,6 +79,10 @@ pub fn draw(app: &Center, env: &Env) -> Node<Msg> {
         }
         Known::Asked => (same("Memo"), Words::default()),
     };
+    let mark = match &app.mode {
+        Known::Yes(Mode::Locked) => parts::Mark::About(Icon::Lock, Hue::Grey),
+        _ => parts::Mark::About(Icon::Hale, Hue::Hale),
+    };
     let known = app.mode.get().is_some();
     let modes = known.then(|| {
         let hint = if is_guest(app) {
@@ -99,7 +103,7 @@ pub fn draw(app: &Center, env: &Env) -> Node<Msg> {
     // The switch brings a distance of its own above and below.
     let facts = [Some(about(&app.assistant)), known.then(|| brake(app, env)), modes];
     parts::page([
-        Some(parts::opening(env, title, more)),
+        Some(parts::answer(app, env, mark, title, more, None)),
         parts::news(app),
         Some(column(facts.into_iter().flatten()).gap(18.0).width(FILL)),
         helpers::draw(app),
@@ -167,6 +171,9 @@ fn brake(app: &Center, env: &Env) -> Node<Msg> {
     .detail(words)
     .flush()
     .enabled(!stopping && app.wanted_mode().is_none());
+    if env.style.has_surfaces() {
+        return card([Node::from(switch)]).pad(0.0, 2.0).into();
+    }
     // Its words and its ring belong in line with everything else, its ground reaches out at both sides.
     switch.width(parts::READABLE.min(parts::room(env)) + 2.0 * REACH).shift(-REACH, 0.0)
 }
@@ -191,13 +198,7 @@ fn modes(app: &Center) -> Node<Msg> {
                 row(head).gap(12.0).items(Align::Baseline),
                 text(mode.meaning()).size(15.0).ink(Ink::Text2).node(),
             ]);
-            let back = match (look.focused, look.hovered) {
-                (true, _) => Ink::Selection,
-                _ if chosen => Ink::Selection,
-                (_, true) => Ink::Hairline,
-                _ => Ink::Raw(Color::CLEAR),
-            };
-            parts::choosable(words.gap(3.0), back, mode != Mode::Autonomous)
+            parts::choosable(look, words.gap(3.0), chosen, mode != Mode::Autonomous)
         })
         .width(FILL)
     });
@@ -219,7 +220,7 @@ fn table(app: &Center, env: &Env) -> Node<Msg> {
             return column([title, quiet(words)]).gap(12.0).width(FILL);
         }
     };
-    let mut all = vec![title, rows(rules, app.mode.get().copied(), env)];
+    let mut all = vec![title, parts::on_card(rows(rules, app.mode.get().copied(), env))];
     if is_guest(app) {
         all.push(quiet(t(
             "Bu hesap bilgisayarın yöneticisi değil. Yapamaz yazan işleri yalnızca bir yönetici isteyebilir.",
@@ -234,7 +235,8 @@ fn table(app: &Center, env: &Env) -> Node<Msg> {
         ),
     ];
     all.push(column(hints.map(|h| text(h).size(14.0).ink(Ink::Text3).max_width(parts::READABLE))));
-    column(all).gap(12.0).width(FILL).max_width(760.0)
+    let most = if env.style.has_surfaces() { parts::WIDEST } else { 760.0 };
+    column(all).gap(12.0).width(FILL).max_width(most)
 }
 
 fn rows(rules: &Rules, now: Option<Mode>, env: &Env) -> Node<Msg> {

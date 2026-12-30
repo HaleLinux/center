@@ -1,11 +1,65 @@
-//! What every page has: the words at the left, and at the bottom what is going on and the buttons.
+//! What every page has: the places at the left, what is being tried above it, and on the line a foot with what is going
+//! on and the buttons.
 
 use super::{Center, Msg, Page, Step, parts};
-use crate::pages;
-use hale_ui::{Face, Words, prelude::*, pressable, tokens::LINE_FOCUS, tokens::LINE_REST};
+use crate::pages::{self, look};
+use hale_ui::{Face, Words, icon, prelude::*, pressable, tokens::LINE_FOCUS, tokens::LINE_REST};
 
 /// The whole window.
 pub(super) fn window(app: &Center, env: &Env) -> Node<Msg> {
+    let page = if env.style.has_surfaces() { on_surfaces(app, env) } else { on_line(app, env) };
+    match look::question(app, env) {
+        Some(question) => stack([page, question]).fill(),
+        None => page,
+    }
+}
+
+/// As the desktops with surfaces have it: the places at the left on the ground of their rail, the page beside them.
+fn on_surfaces(app: &Center, env: &Env) -> Node<Msg> {
+    let places = Page::ALL.map(|p| {
+        let (icon, hue) = p.sign();
+        entry(&*p.id(), icon, hue, p.title(), Msg::Go(p)).chosen(app.page == p).marked(pages::is_marked(app, p))
+    });
+    let mut places = rail(places);
+    // In a low window the places need all the room.
+    if let Some(now) = going_on(app).filter(|_| env.height >= 460.0) {
+        places = places.foot(now);
+    }
+    let pad = parts::padding(env);
+    let content = column([title(app.page, env), pages::draw(app, env)]).gap(18.0).width(FILL).max_width(parts::WIDEST);
+    let content = stack([content]).width(FILL).pad_each(pad, pad - 4.0, pad, pad);
+    let bar = look::trial(app, env).map(|b| b.width(FILL).pad_each(pad, 16.0, pad, 4.0));
+    board(places, column(bar.into_iter().chain([scroll("page", content)])).fill())
+}
+
+/// The name of the page. Pano also says where it is.
+fn title(page: Page, env: &Env) -> Node<Msg> {
+    let size = if env.style == Style::Tan { 32.0 } else { 26.0 };
+    let name = heading(page.title()).size(size).lines(1).node();
+    if env.style != Style::Pano {
+        return name;
+    }
+    let above = heading(t("Hale Merkezi", "Hale Center")).size(size).ink(Ink::Text3).lines(1).node();
+    row([above, icon(Icon::Right, 18.0, 2.0, Ink::Text3), name]).gap(10.0)
+}
+
+/// What is going on, small, below the places.
+fn going_on(app: &Center) -> Option<Node<Msg>> {
+    let (state, word, detail) = activity(app);
+    if state == RingState::Idle {
+        return None;
+    }
+    let word = if word.is_empty() { state_word(state) } else { word };
+    let mut words = vec![text(word).size(14.0).medium().lines(2).node()];
+    if !detail.is_empty() {
+        words.push(text(detail).size(13.0).ink(Ink::Text2).lines(2).node());
+    }
+    let ring = ring(state).size(24.0).stroke(2.5).node();
+    Some(row([ring, column(words).gap(1.0).width(FILL)]).gap(12.0).items(Align::Center).width(FILL).pad_xy(12.0, 6.0))
+}
+
+/// As it is on the line: words at the left, and the buttons at the foot.
+fn on_line(app: &Center, env: &Env) -> Node<Msg> {
     let (side, gap) = parts::margins(env);
     // Above the content, between it and the foot, and below the foot. A quarter of a small screen is lower than
     // the smallest window, and the list has to fit there as well.
@@ -20,8 +74,9 @@ pub(super) fn window(app: &Center, env: &Env) -> Node<Msg> {
     let list = column(Page::ALL.map(|p| word(app, p))).gap(if env.height < 400.0 { 0.0 } else { 4.0 });
     let list = list.width(side + parts::LIST + gap - parts::AIR);
     let upper = row([list.pad_each(side, first, 0.0, 0.0).align(Align::Start), scroll("page", content)]).fill();
+    let bar = look::trial(app, env).map(|b| b.width(FILL).pad_each(side, 16.0, side, 0.0));
     let lower = foot(app, env).map(|f| f.width(FILL).pad_each(side, between, side, under));
-    column([upper].into_iter().chain(lower)).fill().back(Ink::Panel)
+    column(bar.into_iter().chain([upper]).chain(lower)).fill().back(Ink::Panel)
 }
 
 /// A page in the list. The open one stands on its line, the one with the focus on a heavier one.

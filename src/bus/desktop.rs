@@ -2,6 +2,7 @@
 
 use super::{Bus, Peer};
 use crate::model::Trouble;
+use std::process::{Command, Stdio};
 
 /// Plasma's own question before a restart: it lets open programs save first.
 const LOGOUT: Peer = Peer { name: "org.kde.LogoutPrompt", path: "/LogoutPrompt", interface: "org.kde.LogoutPrompt" };
@@ -24,6 +25,16 @@ pub fn restart(session: &Bus, system: &Bus) -> Result<(), Trouble> {
 /// Shows a file in the file manager.
 pub fn show_file(session: &Bus, path: &str) -> Result<(), Trouble> {
     session.call(&FILES, "ShowItems", &(vec![address(path)], ""))
+}
+
+/// Opens the window of another program, which lives on its own.
+pub fn open(program: &str) -> Result<(), Trouble> {
+    let quiet = Stdio::null;
+    let started = Command::new(program).stdin(quiet()).stdout(quiet()).stderr(quiet()).spawn();
+    let mut child = started.map_err(|e| Trouble::Failed(e.to_string()))?;
+    // Somebody waits for it, so that nothing of it is left over when it ends.
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 /// The address of a file, with everything but plain letters and digits written in the long form.

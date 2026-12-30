@@ -1,14 +1,19 @@
 //! Durum: is everything fine, and if not, what is the one thing to do?
 
+mod checks;
+
 use crate::{
-    app::{Center, FAR_BACK, Msg, parts},
-    facts::{SecureBoot, Space},
+    app::{
+        Center, FAR_BACK, Msg,
+        parts::{self, Mark},
+    },
+    facts::{Backup, SecureBoot, Space},
     model::{Assistant, Images, Known, Pending, Trouble},
     pages::updates::{from_menu, name_of, stay},
     time,
-    work::Deed,
+    work::{Deed, Tool},
 };
-use hale_ui::{Words, lang::bytes, prelude::*};
+use hale_ui::{Hue, Words, lang::bytes, prelude::*};
 
 /// What needs the person's attention, one thing at a time.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +40,8 @@ pub enum Attention {
     UpdateFailed(Words),
     /// There is a new version.
     Available(Words),
+    /// The last backup was made then, too long ago.
+    BackupOld(i64),
     /// Everything is fine.
     Fine,
 }
@@ -59,7 +66,11 @@ pub fn attention(app: &Center) -> Attention {
     if app.mode == Known::Asked || app.facts.is_none() || app.firewall == Known::Asked {
         return Attention::Asking;
     }
-    about_images(app, app.images.get()).unwrap_or(Attention::Fine)
+    let old = match app.facts.as_ref().and_then(|f| f.backup) {
+        Some(b @ Backup::At(at)) if b.is_old(app.now()) => Some(Attention::BackupOld(at)),
+        _ => None,
+    };
+    about_images(app, app.images.get()).or(old).unwrap_or(Attention::Fine)
 }
 
 fn about_images(app: &Center, images: Option<&Images>) -> Option<Attention> {
@@ -148,6 +159,14 @@ impl Attention {
                     name,
                 ),
             ),
+            Attention::BackupOld(at) => (
+                t("Son yedeğin eskidi.", "Your last backup is old."),
+                parts::with(
+                    "Son yedek: {}. Diskini tak ve dosyalarını yeniden kopyala.",
+                    "Last backup: {}. Connect your disk and copy your files again.",
+                    &time::date(*at),
+                ),
+            ),
             Attention::Fine => (t("Her şey yolunda.", "Everything is fine."), Words::default()),
         }
     }
@@ -165,8 +184,11 @@ impl Attention {
     }
 
     /// What to do about it.
-    fn action(&self) -> Option<(Words, Deed)> {
+    fn action(&self, app: &Center) -> Option<(Words, Deed)> {
+        let can_clean = app.facts.as_ref().is_some_and(|f| f.can_clean);
         match self {
+            Attention::DiskFull(_) if can_clean => Some((t("Yer aç", "Free up space"), Deed::Open(Tool::Space))),
+            Attention::BackupOld(_) => Some((t("Yedek al", "Make a backup"), Deed::Open(Tool::Backup))),
             Attention::Missing(Trouble::Away) => None,
             Attention::Missing(_) | Attention::Ready(_) | Attention::FromMenu(_) | Attention::GoesBack(_) => {
                 Some((t("Yeniden başlat", "Restart"), Deed::Restart))
@@ -176,6 +198,20 @@ impl Attention {
             Attention::UpdateFailed(_) => Some((t("Yeniden dene", "Try again"), Deed::Upgrade)),
             Attention::Available(_) => Some((t("İndir", "Download"), Deed::Upgrade)),
             Attention::Asking | Attention::Silent | Attention::DiskFull(_) | Attention::Fine => None,
+        }
+    }
+
+    /// How good that is.
+    fn mark(&self) -> Mark {
+        match self {
+            Attention::Fine => Mark::Good,
+            Attention::Asking => Mark::Busy(RingState::Working),
+            Attention::Approval(..) => Mark::Busy(RingState::Waiting),
+            Attention::DiskFull(_) => Mark::Bad,
+            Attention::Ready(_) | Attention::FromMenu(_) | Attention::GoesBack(_) | Attention::Available(_) => {
+                Mark::About(Icon::Download, Hue::Blue)
+            }
+            _ => Mark::Care,
         }
     }
 }
@@ -189,15 +225,19 @@ pub fn draw(app: &Center, env: &Env) -> Node<Msg> {
     if early {
         env.again_in(400.0 - env.now);
     }
-    let opening = parts::opening(env, title, more).opacity(if early { 0.0 } else { 1.0 });
-    let opening = match now.asker() {
-        Some(who) => column([opening, parts::lead(who)]).gap(4.0).width(FILL),
-        None => opening,
+    let who = now.asker().map(parts::lead);
+    let opening = parts::answer(app, env, now.mark(), title, more, who).opacity(if early { 0.0 } else { 1.0 });
+    let (checks, facts) = if env.style.has_surfaces() {
+        let details = parts::section(t("Bu bilgisayar", "This computer"), facts(app, true));
+        (Some(checks::draw(app)), details)
+    } else {
+        (None, facts(app, false))
     };
-    parts::page([Some(opening), parts::news(app), Some(facts(app))])
+    parts::page([Some(opening), parts::news(app), checks, Some(facts)])
 }
 
-fn facts(app: &Center) -> Node<Msg> {
+/// What there is to know about the computer. Where the checks stand above it, it leaves out what they say.
+fn facts(app: &Center, checked: bool) -> Node<Msg> {
     let facts = app.facts.as_ref();
     let version = facts.map_or_else(Words::default, |f| same(f.system.clone()));
     // As long as there is hope for an answer the place stays empty.
@@ -227,15 +267,19 @@ fn facts(app: &Center) -> Node<Msg> {
         SecureBoot::Off => parts::on_off(false),
         SecureBoot::Absent => t("Bu bilgisayarda yok", "Not on this computer"),
     });
-    parts::facts(vec![
-        parts::fact(t("Sürüm", "Version"), parts::both(version, made)),
-        parts::fact(t("Son güncelleme", "Last update"), last),
-        parts::fact(t("Boş yer", "Free space"), space.map(free).unwrap_or_default()),
-        parts::fact(t("Bellek", "Memory"), memory.map(used).unwrap_or_default()),
-        parts::fact(t("Güvenli önyükleme", "Secure Boot"), boot),
-        parts::fact(t("Güvenlik duvarı", "Firewall"), known(&app.firewall)),
-        parts::fact("Memo", if app.assistant == Known::Asked { open() } else { assistant(&app.assistant) }),
-    ])
+    let memo = if app.assistant == Known::Asked { open() } else { assistant(&app.assistant) };
+    let backup = facts.and_then(|f| f.backup).map(|b| parts::fact(t("Son yedek", "Last backup"), checks::last(b, app)));
+    let all = [
+        Some(parts::fact(t("Sürüm", "Version"), parts::both(version, made))),
+        Some(parts::fact(t("Son güncelleme", "Last update"), last)),
+        (!checked).then(|| parts::fact(t("Boş yer", "Free space"), space.map(free).unwrap_or_default())),
+        Some(parts::fact(t("Bellek", "Memory"), memory.map(used).unwrap_or_default())),
+        Some(parts::fact(t("Güvenli önyükleme", "Secure Boot"), boot)),
+        (!checked).then(|| parts::fact(t("Güvenlik duvarı", "Firewall"), known(&app.firewall))),
+        backup.filter(|_| !checked),
+        (!checked).then(|| parts::fact("Memo", memo)),
+    ];
+    parts::facts(all.into_iter().flatten().collect())
 }
 
 fn free(s: Space) -> Words {
@@ -268,7 +312,7 @@ pub fn assistant(a: &Known<Assistant>) -> Words {
 /// The main action, and in front of it what else can be done.
 pub fn actions(app: &Center) -> Vec<Node<Msg>> {
     let now = attention(app);
-    let Some((words, deed)) = now.action() else { return Vec::new() };
+    let Some((words, deed)) = now.action(app) else { return Vec::new() };
     let free = !app.jobs.iter().any(|j| j.deed == deed);
     let other = matches!(now, Attention::FromMenu(_)).then(|| stay(app));
     other.into_iter().chain([action(words, Msg::Do(deed)).whole().enabled(free).node()]).collect()

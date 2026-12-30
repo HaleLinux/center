@@ -7,7 +7,7 @@ use crate::{
     time,
     work::{Deed, Source},
 };
-use hale_ui::{Color, REACH, ROUNDED, Words, prelude::*, pressable};
+use hale_ui::{Color, Corner, REACH, ROUNDED, Words, prelude::*, pressable};
 
 /// The width of the times.
 const TIMES: f32 = 60.0;
@@ -38,7 +38,9 @@ pub fn draw(app: &Center, env: &Env) -> Node<Msg> {
     let quiet = |title: Words, more: Words| {
         column([text(title).medium().node(), text(more).ink(Ink::Text2).max_width(parts::READABLE)]).gap(4.0)
     };
-    let title = parts::title(env, t("Geçmiş", "History"));
+    // Where there are surfaces the name of the page stands above it already.
+    let named = !env.style.has_surfaces();
+    let title = named.then(|| parts::title(env, t("Geçmiş", "History")));
     // A look that found nothing did nothing to the computer.
     let all: Option<Vec<&Event>> = app.history.events.get().map(|e| e.iter().filter(|e| !e.found_nothing()).collect());
     let body = match (&app.history.events, all.as_deref()) {
@@ -53,9 +55,12 @@ pub fn draw(app: &Center, env: &Env) -> Node<Msg> {
                 "What you, Memo and the system do on this computer will be shown here.",
             ),
         ),
-        (_, Some(all)) => list(app, all),
+        (_, Some(all)) => list(app, all, env),
     };
-    column([title, parts::news(app).unwrap_or_else(space), body]).gap(20.0).width(FILL).max_width(860.0)
+    let body = if named || matches!(all.as_deref(), Some([_, ..])) { body } else { parts::on_card(body) };
+    let most = if named { 860.0 } else { parts::WIDEST };
+    let news = parts::news(app).or_else(|| named.then(space));
+    column([title, news, Some(body)].into_iter().flatten()).gap(20.0).width(FILL).max_width(most)
 }
 
 /// The ring tells about the newest thing in the list that is not finished.
@@ -66,9 +71,19 @@ pub fn activity(app: &Center) -> Option<(RingState, Words, Words)> {
 }
 
 /// Every event below the name of its day.
-fn list(app: &Center, all: &[&Event]) -> Node<Msg> {
+fn list(app: &Center, all: &[&Event], env: &Env) -> Node<Msg> {
     let now = app.now();
     let mut rows = Vec::new();
+    if env.style.has_surfaces() {
+        // Every day is a card of its own.
+        for day in all.chunk_by(|a, b| time::same_day(a.time, b.time)) {
+            let lines = day.iter().map(|e| line(app, e, env));
+            let lines = card([column(lines).gap(2.0).width(FILL)]).pad(6.0, 6.0);
+            rows.push(parts::section(time::day(day[0].time, now), lines.into()));
+        }
+        rows.extend(older(app));
+        return column(rows).gap(24.0).width(FILL);
+    }
     let mut last = None;
     for e in all {
         if last.is_none_or(|at| !time::same_day(at, e.time)) {
@@ -76,23 +91,21 @@ fn list(app: &Center, all: &[&Event]) -> Node<Msg> {
             rows.push(parts::group(time::day(e.time, now)).pad_each(0.0, above, 0.0, 4.0));
             last = Some(e.time);
         }
-        rows.push(line(app, e));
+        rows.push(line(app, e, env));
     }
-    let there = app.history.events.get().map_or(0, Vec::len) as u32;
-    if there >= app.history.most && app.history.most < 10 * PAGE_OF_EVENTS {
-        rows.push(
-            link(t("Daha eskileri göster", "Show older ones"), Msg::More)
-                .framed()
-                .id("more")
-                .node()
-                .pad_each(TIMES, 16.0, 0.0, 0.0),
-        );
-    }
+    rows.extend(older(app).map(|more| more.pad_each(TIMES, 16.0, 0.0, 0.0)));
     column(rows).width(FILL)
 }
 
+/// The way to older events, while there may be any.
+fn older(app: &Center) -> Option<Node<Msg>> {
+    let there = app.history.events.get().map_or(0, Vec::len) as u32;
+    let more = there >= app.history.most && app.history.most < 10 * PAGE_OF_EVENTS;
+    more.then(|| link(t("Daha eskileri göster", "Show older ones"), Msg::More).framed().id("more").node())
+}
+
 /// One event. Pressing it shows or hides its details; what can be done about it stands at the right.
-fn line(app: &Center, e: &Event) -> Node<Msg> {
+fn line(app: &Center, e: &Event, env: &Env) -> Node<Msg> {
     let open = app.history.open.as_deref() == Some(&e.id);
     let (event, busy) = (e.clone(), is_busy(app, e));
     let details = open.then(|| details(app, e));
@@ -111,16 +124,26 @@ fn line(app: &Center, e: &Event) -> Node<Msg> {
         }
         words.extend(details);
         let line = row([time, column(words).gap(3.0).width(FILL)]).items(Align::Baseline).width(FILL);
+        let line = stack([line.pad_xy(REACH, 9.0)]).width(FILL);
+        if look.env.style.has_surfaces() {
+            let back = if look.hovered || open { look.env.faint() } else { Ink::Raw(Color::CLEAR) };
+            let edge = if look.focused { Ink::Accent } else { Ink::Raw(Color::CLEAR) };
+            return line.back(back).edge(edge, [2.0; 4]).radius(look.env.corner(Corner::Row));
+        }
         let back = match (look.focused, look.hovered) {
             (true, _) => Ink::Selection,
             (_, true) => Ink::Hairline,
             _ => Ink::Raw(Color::CLEAR),
         };
-        stack([line.pad_xy(REACH, 9.0)]).width(FILL).back(back).radius(ROUNDED)
+        line.back(back).radius(ROUNDED)
     });
     let who = text(by(e)).size(14.0).ink(Ink::Text3).lines(1).node();
     // What can be done stands on the line of the words under the title.
     let right = column([who.height(24.0), remedy(app, e, busy).unwrap_or_else(space)]).items(Align::End);
+    if env.style.has_surfaces() {
+        let right = right.pad_each(0.0, 10.0, 10.0, 8.0);
+        return row([body.width(FILL), right]).gap(12.0).items(Align::Start).width(FILL);
+    }
     // The background sticks out at the left, so that the text stays in line with the title.
     let body = body.width(FILL).shift(-REACH, 0.0);
     row([body, right.pad_each(0.0, 10.0, 0.0, 0.0)]).gap(20.0 - REACH).items(Align::Start).width(FILL)

@@ -1,14 +1,17 @@
 //! What the pages are made of.
 
 use super::{Center, Msg, Page};
+use crate::pages;
 use hale_ui::{
-    REACH, ROUNDED, Words,
+    Color, Corner, Hue, REACH, ROUNDED, Rail, Words, icon,
     prelude::*,
     tokens::{LINE_FOCUS, LINE_HAIRLINE},
 };
 
 /// Text beside a list never gets wider than this: longer lines are hard to read.
 pub const READABLE: f32 = 640.0;
+/// The content of a very large window is not wider than this.
+pub const WIDEST: f32 = 1080.0;
 /// The width of the names in a list of facts.
 pub const NAMES: f32 = 148.0;
 
@@ -29,8 +32,22 @@ pub fn margins(env: &Env) -> (f32, f32) {
     ((env.width * 0.06).clamp(32.0, 120.0), (env.width * 0.05).clamp(32.0, 88.0))
 }
 
+/// The distance around the content in a window with surfaces.
+pub fn padding(env: &Env) -> f32 {
+    match (env.style, is_narrow(env)) {
+        (Style::Tan, false) => 36.0,
+        (_, false) => 28.0,
+        (_, true) => 20.0,
+    }
+}
+
 /// How much of the window is left for the content.
 pub fn room(env: &Env) -> f32 {
+    if env.style.has_surfaces() {
+        // What Ada leaves free around the ground of the content.
+        let around = if env.style == Style::Ada { 8.0 } else { 0.0 };
+        return (env.width - Rail::<Msg>::usual_width(env) - 2.0 * padding(env) - around).min(WIDEST);
+    }
     let (side, gap) = margins(env);
     env.width - 2.0 * side - LIST - gap
 }
@@ -55,6 +72,82 @@ pub fn opening(env: &Env, words: impl Into<Words>, more: impl Into<Words>) -> No
     column(rows).gap(12.0).width(FILL)
 }
 
+/// How good or bad the answer of a page is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mark {
+    /// Nothing has to be done.
+    Good,
+    /// Something can or should be done.
+    Care,
+    /// Something is wrong.
+    Bad,
+    /// Something is going on.
+    Busy(RingState),
+    /// The page only says what it is about.
+    About(Icon, Hue),
+}
+
+impl Mark {
+    fn node(self) -> Node<Msg> {
+        let round = |icon_: Icon, ink: Ink| {
+            hale_ui::part(move |look| {
+                let ground = Ink::Raw(ink.of(look.env.palette()).fade(0.18));
+                let sign = icon(icon_, 28.0, 2.0, ink).at(Align::Center, Align::Center);
+                stack([sign]).width(56.0).height(56.0).radius(28.0).back(ground)
+            })
+        };
+        match self {
+            Mark::Good => round(Icon::Check, Ink::Green),
+            Mark::Care => round(Icon::Bell, Ink::Orange),
+            Mark::Bad => round(Icon::Close, Ink::Red),
+            Mark::Busy(state) => ring(state).size(52.0).stroke(4.0).node().pad(2.0),
+            Mark::About(icon, hue) => sign(icon, hue),
+        }
+    }
+
+    fn tone(self) -> Option<Ink> {
+        match self {
+            Mark::Good => Some(Ink::Green),
+            Mark::Care => Some(Ink::Orange),
+            Mark::Bad => Some(Ink::Red),
+            _ => None,
+        }
+    }
+}
+
+/// The answer a page begins with. Where there are surfaces it is a card that carries the buttons of the page as well;
+/// on the line they stand at the foot of the window.
+pub fn answer(app: &Center, env: &Env, mark: Mark, words: Words, more: Words, extra: Option<Node<Msg>>) -> Node<Msg> {
+    if !env.style.has_surfaces() {
+        return column([Some(opening(env, words, more)), extra].into_iter().flatten()).gap(4.0).width(FILL);
+    }
+    let buttons = pages::actions(app, env);
+    let wide = room(env) >= 620.0;
+    let alone = more.is_empty() && extra.is_none() && buttons.is_empty();
+    let mut all = vec![heading(words).size(22.0).width(FILL)];
+    if !more.is_empty() {
+        all.push(text(more).ink(Ink::Text2).max_width(READABLE));
+    }
+    all.extend(extra);
+    let mut below = Vec::new();
+    let mut line = vec![mark.node()];
+    if !buttons.is_empty() {
+        let buttons = row(buttons).gap(10.0);
+        // Two buttons beside the words leave too little for them.
+        if wide { below.push(buttons.pad_each(0.0, 8.0, 0.0, 0.0)) } else { below.push(buttons) }
+    }
+    if wide {
+        all.append(&mut below);
+    }
+    line.push(column(all).gap(6.0).width(FILL));
+    let line = row(line).gap(20.0).items(if wide && !alone { Align::Start } else { Align::Center }).width(FILL);
+    let body = card([line].into_iter().chain(below)).gap(14.0).pad(if wide { 24.0 } else { 18.0 }, 22.0);
+    match mark.tone() {
+        Some(ink) => body.tone(ink).into(),
+        None => body.into(),
+    }
+}
+
 /// A name and what belongs to it.
 pub fn fact(name: impl Into<Words>, value: impl Into<Words>) -> Node<Msg> {
     fact_with(name, vec![text(value).width(FILL)])
@@ -70,12 +163,39 @@ pub fn fact_with(name: impl Into<Words>, value: Vec<Node<Msg>>) -> Node<Msg> {
 
 /// Facts one below the other.
 pub fn facts(rows: Vec<Node<Msg>>) -> Node<Msg> {
-    column(rows).gap(14.0).width(FILL)
+    facts_apart(rows, 14.0)
+}
+
+/// Facts with so much between them where they have no common ground.
+pub fn facts_apart(rows: Vec<Node<Msg>>, gap: f32) -> Node<Msg> {
+    hale_ui::part(move |look| {
+        if look.env.style.has_surfaces() {
+            return hale_ui::group(rows.into_iter().map(|r| r.pad_xy(REACH, 11.0)));
+        }
+        column(rows).gap(gap).width(FILL)
+    })
+    .width(FILL)
+}
+
+/// A part of a page with a name.
+pub fn section(name: impl Into<Words>, body: Node<Msg>) -> Node<Msg> {
+    column([group(name), body]).gap(14.0).width(FILL)
+}
+
+/// Something on a ground of its own, where the style has such grounds.
+pub fn on_card(body: Node<Msg>) -> Node<Msg> {
+    hale_ui::part(move |look| if look.env.style.has_surfaces() { card([body]).into() } else { body }).width(FILL)
 }
 
 /// A small quiet title above a group.
 pub fn group(words: impl Into<Words>) -> Node<Msg> {
-    text(words).size(14.0).medium().ink(Ink::Text2).node()
+    let words = words.into();
+    hale_ui::part(move |look| {
+        if look.env.style.has_surfaces() {
+            return text(words).size(18.0).strong().node();
+        }
+        text(words).size(14.0).medium().ink(Ink::Text2).node()
+    })
 }
 
 /// What did not go as asked, if this is the page where it was asked for.
@@ -84,15 +204,42 @@ pub fn news(app: &Center) -> Option<Node<Msg>> {
     let mut all = vec![note(n.tone, &n.title, &n.detail)];
     if n.locked {
         let way = link(t("Memo’nun yetkisine bak", "See what Memo may do"), Msg::Go(Page::Memo)).framed().id("unlock");
-        // In line with the words of the note, behind its bar.
-        all.push(way.node().pad_each(LINE_FOCUS + 14.0, 0.0, 0.0, 0.0));
+        all.push(behind(way.node()));
     }
     Some(column(all).gap(8.0).width(FILL).max_width(READABLE))
 }
 
-/// A row to choose: its words, and its round ground around them. A line below it leads to the next one.
-pub fn choosable(words: Node<Msg>, ground: Ink, more: bool) -> Node<Msg> {
-    let mut layers = vec![space().fill().back(ground).radius(ROUNDED), words.width(FILL).pad_xy(REACH, 12.0)];
+/// Something in line with the words of a note above it, behind its bar.
+pub fn behind(node: Node<Msg>) -> Node<Msg> {
+    hale_ui::part(move |look| {
+        let bar = if look.env.style.has_surfaces() { 0.0 } else { LINE_FOCUS + 14.0 };
+        node.pad_each(bar, 0.0, 0.0, 0.0)
+    })
+}
+
+/// A row to choose: its words, and the ground of its style around them. `more` rows follow.
+pub fn choosable(look: &hale_ui::Look<'_>, words: Node<Msg>, chosen: bool, more: bool) -> Node<Msg> {
+    let env = look.env;
+    let clear = Ink::Raw(Color::CLEAR);
+    let words = words.width(FILL).pad_xy(REACH, 12.0);
+    if env.style.has_surfaces() {
+        let back = match (chosen, look.hovered) {
+            (true, _) => env.tint(),
+            (_, true) => env.faint(),
+            _ => clear,
+        };
+        let edge = if look.focused { Ink::Accent } else { clear };
+        let ground = space().fill().back(back).edge(edge, [2.0; 4]).radius(env.corner(Corner::Row));
+        let mark = icon(Icon::Check, 20.0, 2.0, Ink::Accent).align(Align::Center);
+        let words = if chosen { row([words, mark]).width(FILL).pad_each(0.0, 0.0, REACH, 0.0) } else { words };
+        return stack([ground, words]).width(FILL);
+    }
+    let back = match (look.focused || chosen, look.hovered) {
+        (true, _) => Ink::Selection,
+        (_, true) => Ink::Hairline,
+        _ => clear,
+    };
+    let mut layers = vec![space().fill().back(back).radius(ROUNDED), words];
     if more {
         let line = space().width(FILL).height(LINE_HAIRLINE).back(Ink::Hairline);
         layers.push(stack([line]).width(FILL).pad_xy(REACH, 0.0).at(Align::Start, Align::End));
@@ -100,14 +247,23 @@ pub fn choosable(words: Node<Msg>, ground: Ink, more: bool) -> Node<Msg> {
     stack(layers).width(FILL)
 }
 
-/// Such rows one below the other. Their words are in line with everything else, their grounds reach out.
+/// Such rows one below the other. On the line their words are in line with everything else and their grounds reach out.
 pub fn choosables(rows: impl IntoIterator<Item = Node<Msg>>) -> Node<Msg> {
-    column(rows).width(FILL).pad_each(-REACH, 0.0, -REACH, 0.0).max_width(READABLE)
+    let rows: Vec<Node<Msg>> = rows.into_iter().collect();
+    hale_ui::part(move |look| {
+        if look.env.style.has_surfaces() {
+            return card([column(rows).gap(2.0).width(FILL)]).pad(6.0, 6.0).into();
+        }
+        column(rows).width(FILL).pad_each(-REACH, 0.0, -REACH, 0.0).max_width(READABLE)
+    })
+    .width(FILL)
 }
 
-/// The parts of a page, one below the other.
+/// The parts of a page, one below the other, with the distances of its style.
 pub fn page(parts: impl IntoIterator<Item = Option<Node<Msg>>>) -> Node<Msg> {
-    column(parts.into_iter().flatten()).gap(32.0).width(FILL)
+    let parts: Vec<Node<Msg>> = parts.into_iter().flatten().collect();
+    hale_ui::part(move |look| column(parts).gap(if look.env.style.has_surfaces() { 24.0 } else { 32.0 }).width(FILL))
+        .width(FILL)
 }
 
 /// On or off, as a word.

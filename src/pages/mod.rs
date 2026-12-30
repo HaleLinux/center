@@ -37,6 +37,19 @@ pub fn actions(app: &Center, env: &Env) -> Vec<Node<Msg>> {
     }
 }
 
+/// Whether something on a page waits for the person. The list of places marks it.
+pub fn is_marked(app: &Center, page: Page) -> bool {
+    use updates::Situation::{Available, Failed, FromMenu, GoesBack, Ready, Waiting};
+    match page {
+        Page::Updates => matches!(
+            updates::situation(app),
+            Available(_) | Failed(_) | FromMenu(_) | GoesBack(_) | Ready(_) | Waiting(_)
+        ),
+        Page::Look => app.look.design.get().is_some_and(|d| d.trying.is_some() || !d.news.is_empty()),
+        _ => false,
+    }
+}
+
 /// What the ring tells on this page when the system itself has nothing to say.
 pub fn activity(app: &Center) -> Option<(RingState, Words, Words)> {
     match app.page {

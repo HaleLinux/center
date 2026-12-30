@@ -1,11 +1,14 @@
 //! Yardım: a report for a problem. The person sees every line of it before it is kept.
 
 use crate::{
-    app::{Center, Msg, parts},
+    app::{
+        Center, Msg,
+        parts::{self, Mark},
+    },
     report::{Part, Report},
     work::Deed,
 };
-use hale_ui::{Color, Words, prelude::*, pressable, tokens::LINE_REST};
+use hale_ui::{Color, Corner, Hue, Words, prelude::*, pressable, tokens::LINE_REST};
 use std::{path::PathBuf, sync::Arc};
 
 /// This many lines are shown at once: laying out a whole log would take a while and a lot of memory.
@@ -119,13 +122,20 @@ pub fn draw(app: &Center, env: &Env) -> Node<Msg> {
         (_, Some(report)) => Some(contents(h, report, env)),
         _ => None,
     };
-    parts::page([Some(parts::opening(env, title, more)), parts::news(app), failed, below])
+    let mark = match &h.stage {
+        Stage::Nothing => Mark::About(Icon::Help, Hue::Orange),
+        Stage::Collecting | Stage::Saving => Mark::Busy(RingState::Working),
+        Stage::Ready => Mark::About(Icon::Document, Hue::Blue),
+        Stage::NotSaved(_) => Mark::Bad,
+        Stage::Saved(_) => Mark::Good,
+    };
+    parts::page([Some(parts::answer(app, env, mark, title, more, None)), parts::news(app), failed, below])
 }
 
 /// What is never in a report.
 fn promise() -> Node<Msg> {
     let line = |words: Words| text(words).ink(Ink::Text2).max_width(parts::READABLE);
-    column([
+    parts::on_card(column([
         line(t(
             "Ağ adları, kullanıcı adları, bilgisayarın adı, seri numaraları ve donanım adresleri metinden silinir.",
             "The names of networks, people and this computer, serial numbers and hardware addresses are taken out of the text.",
@@ -139,7 +149,7 @@ fn promise() -> Node<Msg> {
             "You can read every line before you save it. The report is not sent anywhere.",
         )),
     ])
-    .gap(10.0)
+    .gap(10.0))
 }
 
 fn contents(h: &Help, report: &Arc<Report>, env: &Env) -> Node<Msg> {
@@ -152,7 +162,7 @@ fn contents(h: &Help, report: &Arc<Report>, env: &Env) -> Node<Msg> {
     }
     rows.push(wrap(names.collect(), if parts::is_narrow(env) { 4 } else { 7 }));
     if let Some(part) = report.parts.get(h.part) {
-        rows.push(piece(part, h.piece));
+        rows.push(parts::on_card(piece(part, h.piece)));
     }
     column(rows).gap(20.0).width(FILL)
 }
@@ -168,7 +178,10 @@ fn wrap(names: Vec<Node<Msg>>, most: usize) -> Node<Msg> {
             last.push(name);
         }
     }
-    column(rows.into_iter().map(|r| row(r).gap(28.0))).gap(4.0)
+    hale_ui::part(move |look| {
+        let gap = if look.env.style.has_surfaces() { 6.0 } else { 28.0 };
+        column(rows.into_iter().map(|r| row(r).gap(gap))).gap(4.0)
+    })
 }
 
 fn tab(i: usize, part: &Part, open: bool) -> Node<Msg> {
@@ -176,6 +189,18 @@ fn tab(i: usize, part: &Part, open: bool) -> Node<Msg> {
     pressable(&*format!("part {i}"), Some(Msg::Part(i)), move |look| {
         let words = text(title).size(15.0);
         let words = if open { words.strong() } else { words.medium() };
+        if look.env.style.has_surfaces() {
+            let env = look.env;
+            let back = match (open, look.hovered) {
+                (true, _) => env.tint(),
+                (_, true) => env.faint(),
+                _ => Ink::Raw(Color::CLEAR),
+            };
+            let edge = if look.focused { Ink::Accent } else { Ink::Raw(Color::CLEAR) };
+            let words = words.lines(1).ink(if open || look.hovered { Ink::Text } else { Ink::Text2 });
+            let round = env.corner(Corner::Button).min(16.0);
+            return stack([words.pad_xy(14.0, 6.0)]).back(back).edge(edge, [2.0; 4]).radius(round);
+        }
         let ink = if open || look.hovered { Ink::Text } else { Ink::AccentText };
         let line = if open || look.focused { Ink::Accent } else { Ink::Raw(Color::CLEAR) };
         let weight = if look.focused { 2.0 * LINE_REST } else { LINE_REST };

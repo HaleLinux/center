@@ -1,6 +1,9 @@
 //! What this program can see for itself: the version, the disk, the memory, how the computer started.
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 /// How much there is, and how much of it is free, in bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,6 +39,22 @@ pub enum SecureBoot {
     Absent,
 }
 
+/// The last copy of the person's files on another disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backup {
+    /// There is none.
+    Never,
+    /// When it was completed, in milliseconds since 1970.
+    At(i64),
+}
+
+impl Backup {
+    /// Whether the last one is more than a month old.
+    pub fn is_old(self, now: i64) -> bool {
+        matches!(self, Backup::At(at) if now - at > 31 * 24 * 60 * 60 * 1000)
+    }
+}
+
 /// The facts of one look.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Facts {
@@ -49,6 +68,10 @@ pub struct Facts {
     pub secure_boot: SecureBoot,
     /// The parts that came new with this version of the system: the repository and its version.
     pub renewed: Vec<(String, String)>,
+    /// The last backup, where the program that makes them is there.
+    pub backup: Option<Backup>,
+    /// The program that makes room on the disk is there.
+    pub can_clean: bool,
 }
 
 impl Facts {
@@ -61,8 +84,36 @@ impl Facts {
             memory: memory(&text("proc/meminfo")),
             secure_boot: secure_boot(root),
             renewed: renewed(&text("usr/share/hale/versions.txt")),
+            backup: root.join("usr/bin/hale-backup").exists().then(|| last_backup(state(root).as_deref())),
+            can_clean: root.join("usr/bin/hale-space").exists(),
         }
     }
+}
+
+/// Where programs remember things for this person; below `root` in a test.
+fn state(root: &Path) -> Option<PathBuf> {
+    if root != Path::new("/") {
+        return Some(root.join("state"));
+    }
+    let own = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+    own.or_else(|| Some(std::env::home_dir()?.join(".local/state")))
+}
+
+/// What Hale's own program for backups wrote down about the last one.
+fn last_backup(state: Option<&Path>) -> Backup {
+    #[derive(Default, serde::Deserialize)]
+    #[serde(default)]
+    struct Kept {
+        last: Option<Last>,
+    }
+    #[derive(Default, serde::Deserialize)]
+    #[serde(default)]
+    struct Last {
+        done: i64,
+    }
+    let text = state.and_then(|s| fs::read_to_string(s.join("hale/backup.json")).ok()).unwrap_or_default();
+    let last = serde_json::from_str::<Kept>(&text).unwrap_or_default().last;
+    last.filter(|l| l.done > 0).map_or(Backup::Never, |l| Backup::At(l.done))
 }
 
 /// The release line of Hale writes a line for every part: the repository, its version, the commit, and the version
@@ -168,6 +219,18 @@ mod tests {
             assert_eq!(Facts::read(&root).secure_boot, wanted);
         }
         assert!(Facts::read(&root).disk.unwrap().total > 0);
+        assert_eq!(Facts::read(&root).backup, None, "without the program nobody speaks of it");
+        fs::create_dir_all(root.join("usr/bin")).unwrap();
+        fs::create_dir_all(root.join("state/hale")).unwrap();
+        fs::write(root.join("usr/bin/hale-backup"), "").unwrap();
+        assert_eq!(Facts::read(&root).backup, Some(Backup::Never));
+        for (text, wanted) in
+            [("{", Backup::Never), (r#"{"last":{"done":5,"disk":"x"},"settings":true}"#, Backup::At(5))]
+        {
+            fs::write(root.join("state/hale/backup.json"), text).unwrap();
+            assert_eq!(Facts::read(&root).backup, Some(wanted));
+        }
+        assert!(Backup::At(0).is_old(32 * 86_400_000) && !Backup::At(0).is_old(86_400_000) && !Backup::Never.is_old(1));
         fs::remove_dir_all(root).unwrap();
     }
 }

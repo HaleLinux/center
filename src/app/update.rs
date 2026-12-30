@@ -4,7 +4,7 @@ use super::{Center, PAGE_OF_EVENTS, Page, Topic, Turn};
 use crate::{
     bus::{Heard, Service},
     model::{Event, Known, MOST_EVENTS, State, merged},
-    pages::look::Sure,
+    pages::look::{Asking, Sure},
     work::{Ask, Deed, Told},
 };
 use hale_ui::prelude::*;
@@ -27,6 +27,12 @@ pub enum Msg {
     Open(String),
     /// The person goes a step towards the default look, or stops on the way.
     Sure(Sure),
+    /// The person is asked something about a design, or no longer.
+    Asking(Option<Asking>),
+    /// The person writes the name of a design.
+    Name(String),
+    /// The person has answered.
+    Answer,
     /// The person closes what is open.
     Close,
     /// The person wants to see older events.
@@ -68,6 +74,20 @@ impl Center {
                 self.history.open = (!same).then_some(id);
             }
             Msg::Sure(step) => self.look.sure = step,
+            Msg::Asking(asking) => self.look.asking = asking,
+            Msg::Name(new) => {
+                if let Some(Asking::Save(name) | Asking::Rename(_, name)) = &mut self.look.asking {
+                    *name = new;
+                }
+            }
+            Msg::Answer => {
+                let answer = self.look.design.get().and_then(|d| self.look.asking.as_ref()?.answer(d));
+                if let Some(change) = answer {
+                    self.begin(Deed::Restyle(change), cx);
+                }
+            }
+            // A question is closed before anything below it.
+            Msg::Close if self.look.asking.is_some() => self.look.asking = None,
             Msg::Close => {
                 self.history.open = None;
                 (self.look.sure, self.look.done) = (Sure::No, None);
@@ -110,7 +130,7 @@ impl Center {
             self.page = page;
             self.news = None;
             self.history.open = None;
-            (self.look.sure, self.look.done) = (Sure::No, None);
+            (self.look.sure, self.look.done, self.look.asking) = (Sure::No, None, None);
             cx.to_top("page");
         }
         self.look_at_page(cx);
@@ -134,6 +154,9 @@ impl Center {
             self.want(topic, cx);
         }
         self.look_at_page(cx);
+        if self.is_trying() {
+            self.want(Topic::Design, cx);
+        }
         self.round += 1;
         cx.after(PATIENCE, Msg::Late(self.round));
     }
@@ -166,7 +189,7 @@ impl Center {
     fn told(&mut self, told: Told, cx: &mut Cx<Msg>) {
         match told {
             Told::Heard(heard) => self.heard(heard, cx),
-            Told::NewLook if self.page == Page::Look => self.want(Topic::Design, cx),
+            Told::NewLook if self.page == Page::Look || self.is_trying() => self.want(Topic::Design, cx),
             Told::NewLook => {}
             Told::Did(number, answer) => self.answered(number, answer, cx),
             Told::Report(report) => self.help.show(report),
@@ -232,7 +255,7 @@ impl Center {
                 self.arrived(Topic::Assistant, cx);
             }
             Told::Design(design) => {
-                self.look.design = design.into();
+                self.look.design = (*design).into();
                 // Somebody else has changed something since: it is no longer the last thing that was done.
                 if let (Some((_, id)), Some(now)) = (&self.look.done, self.look.design.get())
                     && now.changes.iter().skip(1).any(|c| c.id == *id)

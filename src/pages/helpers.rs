@@ -5,7 +5,7 @@ use crate::{
     model::{Assistant, Helper, Standing},
     work::Deed,
 };
-use hale_ui::{Color, Words, prelude::*, pressable};
+use hale_ui::{Words, prelude::*, pressable};
 
 /// The list to choose from. Without another assistant there is nothing to choose.
 pub fn draw(app: &Center) -> Option<Node<Msg>> {
@@ -62,13 +62,7 @@ fn line(h: &Helper, wanted: Option<&str>, more: bool) -> Node<Msg> {
         let name = text(name.clone());
         let name = if chosen { name.strong() } else { name.medium() };
         let words = row([name.width(FILL), text(state.clone()).size(15.0).ink(Ink::Text2).node()]);
-        let back = match (look.focused, look.hovered) {
-            (true, _) => Ink::Selection,
-            _ if chosen => Ink::Selection,
-            (_, true) => Ink::Hairline,
-            _ => Ink::Raw(Color::CLEAR),
-        };
-        parts::choosable(words.gap(20.0).items(Align::Baseline), back, more)
+        parts::choosable(look, words.gap(20.0).items(Align::Baseline), chosen, more)
     })
     .width(FILL)
 }

@@ -11,7 +11,7 @@ mod rules;
 
 pub use asked::{Asked, reason_title};
 pub use assistant::{Assistant, Change, Helper, Standing, helpers};
-pub use design::{Design, Hours, Ready, Restyled, Sketch, restyled};
+pub use design::{Design, Hours, Kind as Whose, Ready, Restyled, Trying, is_name, restyled};
 pub use event::{
     Actor, Answer, Event, MOST_EVENTS, POINTS_TOOL, Pending, Progress, State, Status, Undo, answer, events, merged,
     pending,

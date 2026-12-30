@@ -58,6 +58,15 @@ pub enum Ask {
     Save(Arc<Report>),
 }
 
+/// The programs of Hale that this one leads to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    /// Copies the person's files to another disk.
+    Backup,
+    /// Makes room on the disk.
+    Space,
+}
+
 /// Something that is done when the person asks for it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Deed {
@@ -95,6 +104,8 @@ pub enum Deed {
     Restyle(Restyle),
     /// Shows a file in the file manager.
     ShowFile(PathBuf),
+    /// Opens another program of Hale.
+    Open(Tool),
 }
 
 /// An answer, or something nobody asked for.
@@ -123,7 +134,7 @@ pub enum Told {
     /// See [`Ask::Assistant`].
     Assistant(Result<Assistant, Trouble>),
     /// See [`Ask::Design`].
-    Design(Result<Design, Trouble>),
+    Design(Box<Result<Design, Trouble>>),
     /// See [`Ask::Do`].
     Did(u64, Result<Answer, Trouble>),
     /// See [`Ask::Report`].
@@ -242,7 +253,7 @@ impl Line {
             Ask::Flow(most) => self.flow(most),
             Ask::Pending => Told::Pending(self.system.pending()),
             Ask::Assistant => Told::Assistant(self.session.assistant()),
-            Ask::Design => Told::Design(design::look(&self.designer)),
+            Ask::Design => Told::Design(Box::new(design::look(&self.designer))),
             Ask::Do(job, deed) => Told::Did(job, self.act(&deed)),
             Ask::Report(lang) => Told::Report(Arc::new(self.report(lang))),
             Ask::Save(report) => Told::Saved(save(&report)),
@@ -299,6 +310,8 @@ impl Line {
             Deed::Prepare(id) => done(self.session.prepare(id)),
             Deed::Restart => done(desktop::restart(&self.session_bus, &self.system_bus)),
             Deed::Restyle(change) => design::restyle(&self.designer, change),
+            Deed::Open(Tool::Backup) => done(desktop::open("/usr/bin/hale-backup")),
+            Deed::Open(Tool::Space) => done(desktop::open("/usr/bin/hale-space")),
             Deed::ShowFile(path) => done(desktop::show_file(&self.session_bus, &path.to_string_lossy())),
         }
     }

@@ -11,10 +11,13 @@ pub use update::Msg;
 use crate::{
     facts::Facts,
     model::{Assistant, Design, Event, Images, Known, Mode, Pending, Rules, State, Trouble},
-    pages::{help::Help, look::Sure},
+    pages::{
+        help::Help,
+        look::{Asking, Sure},
+    },
     work::{Ask, Backend, Source, Told},
 };
-use hale_ui::{Words, prelude::*};
+use hale_ui::{Hue, Words, prelude::*};
 use std::{cell::Cell, sync::Arc};
 
 /// The pages, in the order of the list.
@@ -23,10 +26,10 @@ pub enum Page {
     /// Whether everything is fine.
     #[default]
     Status,
-    /// The versions of the system.
-    Updates,
     /// How the desktop looks.
     Look,
+    /// The versions of the system.
+    Updates,
     /// What the assistant may do.
     Memo,
     /// What was done to this computer.
@@ -37,17 +40,29 @@ pub enum Page {
 
 impl Page {
     /// All of them.
-    pub const ALL: [Page; 6] = [Page::Status, Page::Updates, Page::Look, Page::Memo, Page::History, Page::Help];
+    pub const ALL: [Page; 6] = [Page::Status, Page::Look, Page::Updates, Page::Memo, Page::History, Page::Help];
 
     /// The word in the list.
     pub fn title(self) -> Words {
         match self {
             Page::Status => t("Durum", "Status"),
             Page::Updates => t("Güncellemeler", "Updates"),
-            Page::Look => t("Görünüm", "Look"),
+            Page::Look => t("Temalar", "Themes"),
             Page::Memo => same("Memo"),
             Page::History => t("Geçmiş", "History"),
             Page::Help => t("Yardım", "Help"),
+        }
+    }
+
+    /// Its sign, where the style of the desktop has signs, and what colour that has.
+    pub(crate) fn sign(self) -> (Icon, Hue) {
+        match self {
+            Page::Status => (Icon::Home, Hue::Teal),
+            Page::Look => (Icon::Palette, Hue::Pink),
+            Page::Updates => (Icon::Download, Hue::Blue),
+            Page::Memo => (Icon::Hale, Hue::Hale),
+            Page::History => (Icon::History, Hue::Purple),
+            Page::Help => (Icon::Help, Hue::Orange),
         }
     }
 
@@ -139,6 +154,10 @@ pub struct Looks {
     pub sure: Sure,
     /// The last thing that was done here, and the name of what takes it back.
     pub done: Option<(Words, String)>,
+    /// The design of the person got a name of its own before they began to try others.
+    pub kept: bool,
+    /// What the person is asked about a design right now.
+    pub asking: Option<Asking>,
 }
 
 /// How many events the history shows at first, and how many more each time.
@@ -206,7 +225,7 @@ impl Center {
             pending: Known::Asked,
             assistant: Known::Asked,
             history: History { source: Source::default(), events: Known::Asked, most: PAGE_OF_EVENTS, open: None },
-            look: Looks { design: Known::Asked, sure: Sure::No, done: None },
+            look: Looks { design: Known::Asked, sure: Sure::No, done: None, kept: false, asking: None },
             jobs: Vec::new(),
             news: None,
             help: Help::default(),
@@ -229,6 +248,11 @@ impl Center {
     /// Why nothing can be learned from the system, if nothing can.
     pub fn no_system(&self) -> Option<&Trouble> {
         self.mode.trouble()
+    }
+
+    /// Whether a design is in use that is not decided yet.
+    pub fn is_trying(&self) -> bool {
+        self.look.design.get().is_some_and(|d| d.trying.is_some())
     }
 
     /// Something that changes the version of the system right now, whoever asked for it.
@@ -295,6 +319,10 @@ impl App for Center {
         self.voice = Some(to.clone());
         self.backend.begin(Arc::new(move |told: Told| to.send(Msg::Told(Box::new(told)))));
         self.refresh(cx);
+        // Something may be tried since the last time, and every page says so.
+        if self.page != Page::Look {
+            self.want(Topic::Design, cx);
+        }
     }
 
     fn update(&mut self, msg: Msg, cx: &mut Cx<Msg>) {
