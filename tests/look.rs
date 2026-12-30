@@ -102,6 +102,18 @@ fn a_tap_tries_a_design_and_the_bar_decides() {
 }
 
 #[test]
+fn colors_say_that_they_belong_to_the_first_desktop() {
+    let whole = |design| {
+        let mut world = World::ordinary();
+        world.design = Ok(design);
+        Play::new(world, Page::Look, (1000, 3000), 1.0, Lang::Tr, Mood::Night)
+    };
+    let words = "Bunlar Ufuk masaüstünün renkleri.";
+    whole(world::trying()).shows(words);
+    whole(world::design()).hides(words);
+}
+
+#[test]
 fn what_is_tried_is_said_on_every_page_and_when_the_window_opens_later() {
     for page in Page::ALL {
         let mut world = World::ordinary();
